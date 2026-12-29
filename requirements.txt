@@ -1,5 +1,7 @@
 fastembed
 faiss-cpu
+ddgs
+networkx
 python-dotenv
 numpy
 requests

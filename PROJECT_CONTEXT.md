@@ -2,30 +2,33 @@
 
 > **Purpose:** Single source of truth so any new chat tab or session picks up cleanly.
 
-## 1. Current Scope (Reset to Radical Simplicity)
+## 1. Current Scope (All 8 Standalone RAG Architectures Complete!)
 - **Repository:** `https://github.com/jai050803/RAG_Models_architectures.git` (GitHub profile: `jai050803`)
-- **Strategy:** Keep it super simple and genuinely understood — **one standalone Python file** per RAG architecture, plus a clean, non-technical **React showcase page** explaining how it works, what we learned, and offering a direct download of the `.py` file.
+- **Strategy:** Simple, readable, human-style, comment-free standalone Python files — one per exact folder — plus a calm, plain-English 8-card **React showcase site** with interactive architecture diagrams, real build learnings, GitHub links, and direct `.py` downloads.
 - **Rules:**
   - **No comments in code** — clean, minimal, self-explanatory files.
   - **Never commit or push** unless the user explicitly asks.
-  - **Keep exact 8 folder names:** `Naive_RAG`, `Multimodal_RAG`, `HyDE`, `Corrective_RAG`, `graph_RAG`, `Hybrid_RAG`, `Adaptive_RAG`, `Agentic_RAG`.
   - **Always-free tiers only** — never touch Supabase project `rozdabba` (`leywbehsusfmqoqkrijn`).
 
-## 2. Environment & Account Facts
-- **OS / Python:** Windows PowerShell 5.1, `venv/` (Python 3.11.9).
-- **Working Free Stack:** Local `fastembed` (`BAAI/bge-small-en-v1.5`) + `faiss-cpu` (`IndexFlatIP`) + **Groq API free tier** (`openai/gpt-oss-120b`).
-- **Gemini API Key Note:** Current GCP project returned `403 PERMISSION_DENIED` (free tier unavailable on that project).
-- **Google Drive Knowledge Base (`sjai5803@gmail.com`):**
-  - `RAG_Knowledge_Base/`: `1HYS0ln_wbTWlFhwc_qweyfQcFqpbrlMZ`
-  - `docs/`: `1AxX7iAU_23LWAEyuSW6OCbQ49P9OPjo3` (contains `jai-revised.pdf` — ID `1J07s0sJa53eDAMT32mh3fPPVVJtCS2uI`)
-  - `visuals/`: `1_a62uJYyO_ulECjM60GqlBAOGhgAGsqn`
-  - `leads/`: `1louF37THNu714XnO_cicE15EYyxNzarp`
-  - `brand/`: `1HR-SpX3jsBCJjzrJkzKQUrdfPl3U3TOb`
-- **Supabase Org (`scale my startup`, `sijreblpcdbmcvzpnkvb`):** `scaleMyStartup` deleted (free slot open); `rozdabba` (`leywbehsusfmqoqkrijn`) active — **DO NOT TOUCH**.
+## 2. Verified Free Stack
+- **Embeddings:** Local `fastembed` (`BAAI/bge-small-en-v1.5` + `Qdrant/clip-ViT-B-32-text`/`vision` for Multimodal)
+- **Vector / Graph / Web:** `faiss-cpu`, `networkx`, `ddgs` (zero-key DuckDuckGo)
+- **LLM:** Groq API free tier (`openai/gpt-oss-120b`) — with HTTP 429 retry backoff on multi-call scripts
+- **Frontend:** Vite + React (`frontend/`), zero backend, direct download of all 8 `.py` files from `frontend/public/`
 
-## 3. What Exists Right Now
-- [x] **`Naive_RAG/naive_rag.py`** — Single standalone 104-line comment-free script (reads `data/seed/*.md`, chunks by words with overlap, embeds locally with `fastembed`, indexes with FAISS `IndexFlatIP`, retrieves top-3 chunks, answers with Groq free tier). Verified live (**1,624 ms**).
-- [x] **`data/seed/`** — 6 clean anonymized sample `.md` files.
-- [x] **`frontend/`** — Minimal single-page React site (plain-English explanation, interactive 5-step architecture diagram, 3 honest build learnings, GitHub link, direct download of `naive_rag.py`).
-- [x] **`requirements.txt`** — `fastembed`, `faiss-cpu`, `python-dotenv`, `numpy`, `requests`.
-- [ ] **Next (whenever ready):** Add the next architecture (`HyDE/` or `Corrective_RAG/`) as another single standalone Python file + tab/card, or deploy `frontend/` to Vercel / GitHub Pages.
+## 3. All 8 RAG Architectures (8 / 8 Verified Live!)
+- [x] `01` `Naive_RAG/naive_rag.py` — **1.6s** (committed in `3d18fdf`)
+- [x] `02` `Multimodal_RAG/multimodal_rag.py` — **3.1s image / 4.5s text** (per-modality retrieval fixing CLIP modality gap!)
+- [x] `03` `HyDE/hyde.py` — **3.6s** (hypothetical draft → search → grounded real answer)
+- [x] `04` `Corrective_RAG/corrective_rag.py` — **2.5s** (`CORRECT` / `AMBIGUOUS` / `INCORRECT` grader + `ddgs` fallback)
+- [x] `05` `graph_RAG/graph_rag.py` — **10.6s** (74 entities, 39 links, 2-hop NetworkX walk)
+- [x] `06` `Hybrid_RAG/hybrid_rag.py` — **8.1s** (FAISS passages + NetworkX links fused)
+- [x] `07` `Adaptive_RAG/adaptive_rag.py` — **3.6s** (`SIMPLE` / `MODERATE` / `COMPLEX` router + token tracking)
+- [x] `08` `Agentic_RAG/agentic_rag.py` — **10.2s** (ReAct loop, max 3 steps, `search_notes` / `search_web` / `show_catalog`)
+- [x] `frontend/` — Calm 8-card gallery + individual plain-English architecture views + interactive 5-step diagrams + real learnings + direct `.py` downloads.
+
+## 4. Next Action
+All 8 architectures + frontend are complete and verified live locally (items `02`–`08` uncommitted per user rule). Next options whenever ready:
+1. Commit & push changes
+2. Deploy `frontend/` free on Vercel (Root Directory: `frontend`) or GitHub Pages
+3. Polish root `README.md` with the 8-model summary table & live link

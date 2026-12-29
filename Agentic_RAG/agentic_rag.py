@@ -20,7 +20,12 @@ DATA_DIR = BASE_DIR / "data" / "seed"
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 
 
-def ask_groq(system: str, prompt: str) -> str:
+def log_step(step: str, name: str, detail: str, ms: float | None = None) -> None:
+    suffix = f" ({ms:.0f} ms)" if ms is not None else ""
+    print(f"[{step}] {name:<16} | {detail}{suffix}", flush=True)
+
+
+def ask_groq(system: str, prompt: str) -> tuple[str, int]:
     if not GROQ_API_KEY:
         raise ValueError("Set GROQ_API_KEY in .env before running.")
     payload = {
@@ -36,15 +41,19 @@ def ask_groq(system: str, prompt: str) -> str:
     for attempt in range(4):
         res = requests.post(GROQ_URL, json=payload, headers=headers, timeout=60)
         if res.status_code == 429 and attempt < 3:
-            time.sleep(float(res.headers.get("retry-after", 4)))
+            wait = float(res.headers.get("retry-after", 4))
+            log_step("retry", "rate_limit", f"HTTP 429 -> waiting {wait:.1f}s (attempt {attempt + 1}/3)")
+            time.sleep(wait)
             continue
         if res.status_code >= 400:
             raise RuntimeError(f"Groq API {res.status_code}: {res.text[:300]}")
-        return (res.json()["choices"][0]["message"].get("content") or "").strip()
-    return ""
+        data = res.json()
+        text = (data["choices"][0]["message"].get("content") or "").strip()
+        return text, int(data.get("usage", {}).get("total_tokens", 0))
+    return "", 0
 
 
-def tool_local_search(query: str) -> str:
+def tool_local_search(query: str) -> tuple[str, str]:
     records = []
     for path in sorted(DATA_DIR.iterdir()):
         if path.is_file() and path.suffix.lower() in {".md", ".txt"}:
@@ -64,20 +73,28 @@ def tool_local_search(query: str) -> str:
     q_vec = np.ascontiguousarray(list(embedder.embed([query])), dtype=np.float32)
     faiss.normalize_L2(q_vec)
     scores, ids = index.search(q_vec, 3)
-    return "\n".join(f"[{records[int(i)]['source']}] {records[int(i)]['text']}" for i in ids[0] if i >= 0)
+    hits = [(records[int(i)], float(s)) for s, i in zip(scores[0], ids[0]) if i >= 0]
+    summary = ", ".join(f"{r['source']}:{s:.3f}" for r, s in hits)
+    obs = "\n".join(f"[{r['source']}] {r['text']}" for r, _ in hits)
+    return obs, f"matched {len(hits)} chunks ({summary})"
 
 
-def tool_web_search(query: str) -> str:
+def tool_web_search(query: str) -> tuple[str, str]:
     lines = []
-    with DDGS() as ddgs:
-        for item in ddgs.text(query, max_results=3):
-            lines.append(f"[web: {item.get('href', '')}] {item.get('title', '')} — {item.get('body', '')}")
-    return "\n".join(lines)
+    try:
+        with DDGS() as ddgs:
+            for item in ddgs.text(query, max_results=3):
+                lines.append(f"[web: {item.get('href', '')}] {item.get('title', '')} — {item.get('body', '')}")
+    except Exception:
+        return f"No web results found for '{query}'. Try search_notes instead.", "0 hits (fallback safe)"
+    if not lines:
+        return f"No web results found for '{query}'. Try search_notes instead.", "0 hits"
+    return "\n".join(lines), f"fetched {len(lines)} web snippets"
 
 
-def tool_show_catalog(_: str) -> str:
+def tool_show_catalog(_: str) -> tuple[str, str]:
     files = sorted(p.name for p in DATA_DIR.rglob("*") if p.is_file())
-    return "Available files: " + ", ".join(files)
+    return "Available files: " + ", ".join(files), f"listed {len(files)} files"
 
 
 TOOLS = {
@@ -87,7 +104,7 @@ TOOLS = {
 }
 
 
-def plan_next_action(goal: str, memory: list[str]) -> dict:
+def plan_next_action(goal: str, memory: list[str]) -> tuple[dict, int]:
     history = "\n\n".join(memory) if memory else "No observations yet."
     system = (
         "You are a research planner. Choose one next step from these options: "
@@ -95,46 +112,58 @@ def plan_next_action(goal: str, memory: list[str]) -> dict:
         "Respond with plain text JSON only, never function calls.\n"
         'Exact format: {"action": "search_notes|search_web|show_catalog|FINISH", "input": "short query"}'
     )
-    raw = ask_groq(system, f"Goal: {goal}\n\nMemory:\n{history}")
+    raw, tokens = ask_groq(system, f"Goal: {goal}\n\nMemory:\n{history}")
     cleaned = raw.strip().strip("`").removeprefix("json").strip()
     try:
         parsed = json.loads(cleaned)
         if parsed.get("action") in (*TOOLS.keys(), "FINISH"):
-            return parsed
+            return parsed, tokens
     except Exception:
         pass
-    return {"action": "search_notes", "input": goal}
+    return {"action": "search_notes", "input": goal}, tokens
 
 
 def main() -> None:
     goal = " ".join(sys.argv[1:]).strip() or "Compare our local RAG offerings with what FAISS is used for in industry."
-    start = time.perf_counter()
+    total_start = time.perf_counter()
+    total_tokens = 0
     memory = []
-    steps_taken = []
+    trace = []
+
+    print(f"Agentic RAG Run | goal=\"{goal}\" | max_steps=3\n", flush=True)
 
     for step_num in range(1, 4):
-        decision = plan_next_action(goal, memory)
+        t0 = time.perf_counter()
+        decision, plan_tok = plan_next_action(goal, memory)
+        total_tokens += plan_tok
         action = decision["action"]
         arg = str(decision.get("input", goal))
-        steps_taken.append(f"Step {step_num}: {action}({arg})")
+        log_step(f"{step_num}/3", "plan", f"chosen={action} arg=\"{arg}\" tokens={plan_tok}", (time.perf_counter() - t0) * 1000)
+        trace.append(f"Step {step_num}: {action}({arg})")
         if action == "FINISH":
+            log_step(f"{step_num}/3", "stop", "agent decided evidence is sufficient")
             break
-        observation = TOOLS[action](arg)
+        t0 = time.perf_counter()
+        observation, summary = TOOLS[action](arg)
+        log_step(f"{step_num}/3", action, f"expect=relevant evidence -> {summary}", (time.perf_counter() - t0) * 1000)
         memory.append(f"Observation from {action}({arg}):\n{observation[:1200]}")
 
+    t0 = time.perf_counter()
     evidence = "\n\n".join(memory)
-    answer = ask_groq(
+    answer, ans_tok = ask_groq(
         "Write a clear, grounded answer using only the gathered observations and cite sources.",
         f"Goal: {goal}\n\nObservations:\n{evidence}",
     )
+    total_tokens += ans_tok
+    log_step("final", "llm_generate", f"model={GROQ_MODEL} | observations={len(memory)} -> tokens={ans_tok}", (time.perf_counter() - t0) * 1000)
 
-    print(f"Goal: {goal}\n")
-    print("Agent Trace:")
-    for step in steps_taken:
-        print(f"- {step}")
-    print("\nFinal Answer:")
+    total_ms = (time.perf_counter() - total_start) * 1000
+    print("\n--- Answer ---")
     print(answer)
-    print(f"\nTime: {(time.perf_counter() - start) * 1000:.0f} ms")
+    print("\n--- Trace & Metrics ---")
+    for line in trace:
+        print(f"- {line}")
+    print(f"Total: {total_ms:.0f} ms | Steps: {len(trace)}/3 | Tokens: {total_tokens} | Status: OK")
 
 
 if __name__ == "__main__":

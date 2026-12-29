@@ -27,6 +27,11 @@ SYSTEM_PROMPT = (
 )
 
 
+def log_step(step: str, name: str, detail: str, ms: float | None = None) -> None:
+    suffix = f" ({ms:.0f} ms)" if ms is not None else ""
+    print(f"[{step}] {name:<16} | {detail}{suffix}", flush=True)
+
+
 def chunk_words(text: str, max_words: int = 55, overlap: int = 10) -> list[str]:
     words = text.split()
     if not words:
@@ -42,34 +47,38 @@ def chunk_words(text: str, max_words: int = 55, overlap: int = 10) -> list[str]:
     return chunks
 
 
-def load_items() -> list[dict]:
+def load_items() -> tuple[list[dict], int, int]:
     items = []
+    text_count = 0
+    image_count = 0
     for path in sorted(DOCS_DIR.iterdir()):
         if path.is_file() and path.suffix.lower() in {".md", ".txt"}:
             text = path.read_text(encoding="utf-8", errors="ignore")
             for idx, piece in enumerate(chunk_words(text)):
+                text_count += 1
                 items.append(
                     {
                         "kind": "text",
                         "source": path.name,
-                        "label": f"{path.name} (chunk {idx})",
+                        "label": f"{path.name}#{idx}",
                         "content": piece,
                     }
                 )
     if VISUALS_DIR.exists():
         for path in sorted(VISUALS_DIR.iterdir()):
             if path.is_file() and path.suffix.lower() in IMAGE_EXTS:
+                image_count += 1
                 clean_title = path.stem.replace("_", " ")
                 items.append(
                     {
                         "kind": "image",
                         "source": path.name,
-                        "label": f"Image: {path.name}",
+                        "label": path.name,
                         "path": str(path),
                         "content": f"Visual diagram or chart file named {clean_title}.",
                     }
                 )
-    return items
+    return items, text_count, image_count
 
 
 def build_shared_index(
@@ -79,9 +88,7 @@ def build_shared_index(
 ) -> faiss.IndexFlatIP:
     text_indices = [i for i, item in enumerate(items) if item["kind"] == "text"]
     image_indices = [i for i, item in enumerate(items) if item["kind"] == "image"]
-
-    dim = 512
-    matrix = np.zeros((len(items), dim), dtype=np.float32)
+    matrix = np.zeros((len(items), 512), dtype=np.float32)
 
     if text_indices:
         text_vecs = np.array(
@@ -135,7 +142,7 @@ def retrieve(
     return picked
 
 
-def ask_llm(query_label: str, hits: list[tuple[dict, float]]) -> str:
+def ask_llm(query_label: str, hits: list[tuple[dict, float]]) -> tuple[str, dict]:
     if not GROQ_API_KEY:
         raise ValueError("Set GROQ_API_KEY in .env before running.")
     context = "\n\n".join(
@@ -151,9 +158,15 @@ def ask_llm(query_label: str, hits: list[tuple[dict, float]]) -> str:
         "max_tokens": 800,
     }
     headers = {"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"}
-    response = requests.post(GROQ_URL, json=payload, headers=headers, timeout=60)
-    response.raise_for_status()
-    return (response.json()["choices"][0]["message"].get("content") or "").strip()
+    for attempt in range(4):
+        response = requests.post(GROQ_URL, json=payload, headers=headers, timeout=60)
+        if response.status_code == 429 and attempt < 3:
+            time.sleep(float(response.headers.get("retry-after", 4)))
+            continue
+        response.raise_for_status()
+        data = response.json()
+        return (data["choices"][0]["message"].get("content") or "").strip(), data.get("usage", {})
+    return "", {}
 
 
 def main() -> None:
@@ -167,14 +180,24 @@ def main() -> None:
     query = " ".join(args).strip() or (
         f"Explain what this visual ({Path(image_path).name}) relates to in our notes."
         if image_path
-        else "What diagrams, latency charts, or RAG trade-offs are available?"
+        else "Show me architecture diagrams and RAG trade-offs"
     )
+    mode = f"image={image_path}" if image_path else f"text=\"{query}\""
+    total_start = time.perf_counter()
 
-    start = time.perf_counter()
-    items = load_items()
+    print(f"Multimodal RAG Run | {mode}\n", flush=True)
+
+    t0 = time.perf_counter()
+    items, text_count, image_count = load_items()
+    log_step("1/4", "load_items", f"text_chunks={text_count} images={image_count} -> total={len(items)}", (time.perf_counter() - t0) * 1000)
+
+    t0 = time.perf_counter()
     text_embedder = TextEmbedding(model_name=TEXT_MODEL)
     image_embedder = ImageEmbedding(model_name=IMAGE_MODEL)
     index = build_shared_index(items, text_embedder, image_embedder)
+    log_step("2/4", "shared_index", f"model=CLIP-ViT-B-32 | dim=512 vectors={index.ntotal}", (time.perf_counter() - t0) * 1000)
+
+    t0 = time.perf_counter()
     hits = retrieve(
         items,
         index,
@@ -184,17 +207,21 @@ def main() -> None:
         image_path=image_path,
         per_modality=2,
     )
-    answer = ask_llm(query, hits)
-    elapsed_ms = (time.perf_counter() - start) * 1000
+    summary = ", ".join(f"{r['kind']}:{r['label']}={s:.3f}" for r, s in hits)
+    log_step("3/4", "cross_retrieve", f"expect=top 2 text + top 2 image -> {summary}", (time.perf_counter() - t0) * 1000)
 
-    mode = f"image={image_path}" if image_path else f"text={query}"
-    print(f"Query ({mode})\n")
-    print("Answer:")
+    t0 = time.perf_counter()
+    answer, usage = ask_llm(query, hits)
+    tokens = int(usage.get("total_tokens", 0))
+    log_step("4/4", "llm_generate", f"model={GROQ_MODEL} -> tokens={tokens}", (time.perf_counter() - t0) * 1000)
+
+    total_ms = (time.perf_counter() - total_start) * 1000
+    print("\n--- Answer ---")
     print(answer)
-    print("\nMatched Items (shared CLIP space):")
+    print("\n--- Evidence & Metrics ---")
     for rec, score in hits:
         print(f"- [{rec['kind']}] {rec['label']} (score={score:.3f})")
-    print(f"\nTime: {elapsed_ms:.0f} ms | Indexed: {len(items)} items")
+    print(f"Total: {total_ms:.0f} ms | Indexed: {len(items)} items | Tokens: {tokens} | Status: OK")
 
 
 if __name__ == "__main__":

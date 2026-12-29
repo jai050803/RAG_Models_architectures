@@ -19,7 +19,9 @@ data/gdrive_sync/
 *.faiss
 *.pkl
 
-# Node / Next.js
+# Node / React frontend
+frontend/node_modules/
+frontend/dist/
 web/node_modules/
 web/.next/
 web/out/

@@ -1,0 +1,5 @@
+fastembed
+faiss-cpu
+python-dotenv
+numpy
+requests
